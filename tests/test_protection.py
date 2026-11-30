@@ -312,5 +312,66 @@ class ClientProtectionTest(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class ProductIdTest(unittest.TestCase):
+    """D416: a check naming its product refuses another product's license; offline files must be for that product."""
+
+    MINE = "6f1c1f9e-6d53-4a43-9d0e-0d7cbe8a4c11"
+    THEIRS = "0b3b8b8e-1f0a-4d43-8f5e-5e3e2b2d9a77"
+
+    def make(self, product_id=None):
+        return SunLicenseProtection(license_key=KEY, fingerprint="machine-1", cache_directory=None,
+                                    product_id=product_id, _now=lambda: 1762732800.0, _machine=lambda: "host-a")
+
+    def test_fields_and_typos(self):
+        self.assertEqual(self.make(self.MINE).validate_fields(), {"productId": self.MINE})
+        self.assertEqual(self.make().validate_fields(), {})
+        with self.assertRaises(ValueError):
+            self.make("my-plugin")
+        with self.assertRaises(ValueError):
+            SunLicense(base_url="https://x.test", product_id="my-plugin")
+
+    @unittest.skipIf(P._AESGCM is None, "cryptography isn't installed")
+    def test_offline_file_of_another_product_is_refused(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        priv = Ed25519PrivateKey.generate()
+        pub = base64.b64encode(priv.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).decode()
+
+        def lic(payload):
+            data = json.dumps(payload).encode()
+            b64 = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")  # noqa: E731
+            return b64(data) + "." + b64(priv.sign(data))
+
+        base = {"format": "sunlicense-offline/1", "licenseKey": KEY, "issuedAt": "2025-11-01T00:00:00Z", "unlock": UNLOCK}
+        self.assertFalse(self.make(self.MINE).accept_offline(lic(dict(base, productId=self.THEIRS)), pub))
+        self.assertFalse(self.make(self.MINE).accept_offline(lic(base), pub), "no product in the file")
+        self.assertTrue(self.make(self.MINE).accept_offline(lic(dict(base, productId=self.MINE.upper())), pub))
+        # Without the setting, files are taken as before.
+        self.assertTrue(self.make().accept_offline(lic(dict(base, productId=self.THEIRS)), pub))
+
+    def test_client_sends_it_with_and_without_protection(self):
+        import io
+        import urllib.error
+
+        sent = []
+
+        def urlopen(request, timeout=None):
+            sent.append(json.loads(request.data))
+            body = {"valid": False, "code": "NOT_FOUND", "detail": "License key not recognised for this product"}
+            raise urllib.error.HTTPError(request.full_url, 404, "x", {}, io.BytesIO(json.dumps(body).encode()))
+
+        client = SunLicense(base_url="https://api.example.test", token="sk_test", product_id=" %s " % self.MINE)
+        with mock.patch("urllib.request.urlopen", urlopen):
+            self.assertFalse(client.validate(KEY).valid)
+            self.assertEqual(sent[0]["productId"], self.MINE)
+            p = client.protection(cache_directory=None, _machine=lambda: "host-a")
+            self.assertEqual(p.product_id, self.MINE)
+            client.validate(KEY, fingerprint="machine-1")
+            self.assertEqual(sent[1]["productId"], self.MINE)
+            SunLicense(base_url="https://api.example.test").validate(KEY)
+            self.assertNotIn("productId", sent[2])
+
+
 if __name__ == "__main__":
     unittest.main()

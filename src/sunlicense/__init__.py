@@ -14,9 +14,9 @@ import urllib.request
 from typing import Any, Dict, NamedTuple, Optional
 
 from .analytics import SunLicenseAnalytics
-from .protection import Locked, Refused, SunLicenseProtection, mask
+from .protection import Locked, Refused, SunLicenseProtection, mask, product_id_option
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["SunLicense", "SunLicenseAnalytics", "SunLicenseProtection", "Locked", "Refused", "mask",
            "ValidationResult", "__version__"]
 
@@ -48,18 +48,22 @@ class SunLicense:
         base_url: str,
         token: Optional[str] = None,
         timeout: float = 10.0,
+        product_id: Optional[str] = None,
     ) -> None:
         """
         Args:
             base_url: Base URL of your SunLicense instance.
             token: API token, if your endpoint requires one.
             timeout: Request timeout in seconds.
+            product_id: Your product's id (Product → Settings). Sent with every :meth:`validate`, so a license of
+                another of your products is refused (NOT_FOUND). Set it whenever you sell more than one product.
         """
         if not base_url:
             raise ValueError('SunLicense: "base_url" is required')
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.product_id = product_id_option(product_id)
         # Without one, urllib sends "Python-urllib/3.x", which Cloudflare (in front of
         # api.sunlicense.com) refuses with 403 "error code: 1010" before the API sees it.
         self._user_agent = "sunlicense-python/" + __version__
@@ -87,6 +91,8 @@ class SunLicense:
             raise ValueError('SunLicense: "license_key" is required')
 
         payload: Dict[str, Any] = {"license": license_key, **context}
+        if self.product_id:
+            payload.setdefault("productId", self.product_id)
         # With client.protection(...): send its integrity result, then let it keep (valid + unlock) or forget
         # (valid: false) the unlock. Outages change nothing.
         protection = self._protection
@@ -131,9 +137,10 @@ class SunLicense:
         forgets the unlock.
 
         Args:
-            **options: ``license_key``, ``fingerprint``, ``product``, ``owner``, ``terms``, ``product_code``,
-                ``cache_directory``.
+            **options: ``license_key``, ``fingerprint``, ``product_id`` (default: the client's), ``product``,
+                ``owner``, ``terms``, ``product_code``, ``cache_directory``.
         """
+        options.setdefault("product_id", self.product_id)
         options.setdefault("base_url", self.base_url)
         options.setdefault("api_key", self.token)
         options.setdefault("user_agent", self._user_agent)
