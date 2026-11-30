@@ -26,6 +26,7 @@ from sunlicense import SunLicense
 client = SunLicense(
     base_url="https://your-instance.example.com",
     token="optional-api-token",
+    product_id="6f1c1f9e-6d53-4a43-9d0e-0d7cbe8a4c11",  # your product's id (Product → Settings)
 )
 
 result = client.validate("LICENCE-KEY-HERE")
@@ -49,6 +50,10 @@ result = client.validate("LICENCE-KEY-HERE", product="my-plugin", host="server-0
 | `base_url` | `str` | — | **Required.** Base URL of your SunLicense instance |
 | `token` | `str` | `None` | API token, if your endpoint requires one |
 | `timeout` | `float` | `10.0` | Request timeout in seconds |
+| `product_id` | `str` | `None` | Your product's id (Product → Settings). Sent with every check, so a license of **another of your products** is refused (`NOT_FOUND`, "License key not recognised for this product"). Set it whenever you sell more than one product; a value that isn't a UUID raises `ValueError` |
+
+Your API key works for every product of your organization, so without `product_id` a license of one product
+passes another product's check. Offline license files are checked against it too (`accept_offline`).
 
 ### `validate(license_key, **context) -> ValidationResult`
 
@@ -59,6 +64,8 @@ Requests carry the header `User-Agent: sunlicense-python/<version>`.
 
 ## Changelog
 
+- **0.3.0**: `product_id` (client and `protection()` option): sent with every check so a license of another of your
+  products is refused, and checked in offline license files.
 - **0.2.0**: core unlock, tamper reports, the ownership notice and protected files: `client.protection()`, `SunLicenseProtection`.
 - **0.1.0**: built-in product analytics (opt-out), feature usage and custom charts: `client.analytics()`, `SunLicense.analytics_for()`.
 - **0.0.2**: send a `sunlicense-python/<version>` User-Agent. 0.0.1 sent urllib's default
@@ -134,7 +141,8 @@ protection.integrity(os.path.dirname(__file__))  # "OK" / "MODIFIED", sent with 
   key or the buyer's name.
 - `protection.protected_file(name)`: a file uploaded to the product (Standard plan), sent only while the license is valid.
 - `accept(body)` and `protection.validate_fields()`: for your own HTTP code; the client does both when you create the protection from it.
-- `accept_offline(file, public_key)`: the unlock from a valid [offline license file](https://docs.sunlicense.com/guide/offline-licenses) (needs `cryptography`).
+- `accept_offline(file, public_key)`: the unlock from a valid [offline license file](https://docs.sunlicense.com/guide/offline-licenses) (needs `cryptography`);
+  with `product_id` set, a file of another product (or one naming no product) is refused.
 - Still no dependencies: AES-GCM uses `cryptography` when it's installed and a pure-Python implementation otherwise.
 
 Honest limit: someone with a valid license can still extract the unlock and patch their copy; that copy then fails

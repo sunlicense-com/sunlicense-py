@@ -6,6 +6,7 @@ The same behaviour as the Java SDK's ``SunLicenseProtection``, in Python's idiom
     protection = client.protection(
         license_key=key, fingerprint=machine_id,
         product="My Bot", owner="Example Studio", terms="https://example.com/terms",
+        product_id="6f1c1f9e-…",            # Product → Settings: refuses a license of your other products
         product_code="my-bot",              # for protected files
         cache_directory="data",             # where the 7-day unlock cache lives
     )
@@ -207,6 +208,18 @@ def _trim(s: Any) -> Optional[str]:
     return t or None
 
 
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def product_id_option(value: Any) -> Optional[str]:
+    """The product id, trimmed, or None; raises ValueError when it isn't a UUID (a typo fails at start-up, not on
+    every check)."""
+    pid = _trim(value)
+    if pid is not None and not _UUID.match(pid):
+        raise ValueError('SunLicense: product_id must be the product\'s id (a UUID), got "%s"' % pid)
+    return pid
+
+
 def decode_base64(s: str) -> bytes:
     """Base64 in any flavour the server may send: url-safe or standard, with or without padding."""
     t = str(s).strip().replace("-", "+").replace("_", "/").rstrip("=")
@@ -319,6 +332,7 @@ class SunLicenseProtection:
         fingerprint: Optional[str] = None,
         product_code: Optional[str] = None,
         product: Optional[str] = None,
+        product_id: Optional[str] = None,
         owner: Optional[str] = None,
         terms: Optional[str] = None,
         cache_directory: Any = "~",
@@ -335,6 +349,8 @@ class SunLicenseProtection:
             license_key: The license key this install checks with.
             fingerprint: The machine id it checks with.
             product_code: The product's code in SunLicense (protected files).
+            product_id: The product's id in SunLicense (Product → Settings). Sent with every license check, so
+                SunLicense answers NOT_FOUND for a license of another of your products, and checked in offline files.
             product: Product name for :meth:`notice`.
             owner: Owner (seller) name for :meth:`notice`.
             terms: Terms link :meth:`notice` ends with.
@@ -345,6 +361,7 @@ class SunLicenseProtection:
         self.license_key = _trim(license_key)
         self.fingerprint = _trim(fingerprint)
         self.product_code = _trim(product_code)
+        self.product_id = product_id_option(product_id)
         self.product_name = _trim(product)
         self.owner = _trim(owner)
         self.terms = _trim(terms)
@@ -418,7 +435,8 @@ class SunLicenseProtection:
 
     def accept_offline(self, file: str, public_key_base64: str) -> bool:
         """Takes the unlock from an offline license file (``.lic``): checks its Ed25519 signature with the
-        organization's public key (base64 X.509), that it is for this license key and not expired or past its refresh
+        organization's public key (base64 X.509), that it is for this license key (and for this product, when
+        ``product_id`` is set) and not expired or past its refresh
         window. Returns False (and changes nothing) when the file isn't usable, carries no unlock, or ``cryptography``
         isn't installed."""
         payload = _verified_offline(file, public_key_base64)
@@ -427,6 +445,9 @@ class SunLicenseProtection:
         lk = payload.get("licenseKey")
         if self.license_key and isinstance(lk, str) and self.license_key.lower() != lk.strip().lower():
             return False
+        pid = payload.get("productId")
+        if self.product_id and not (isinstance(pid, str) and self.product_id.lower() == pid.strip().lower()):
+            return False  # another product's file
         now = self._now()
         issued = _instant(payload.get("issuedAt"))
         if issued is not None and issued > now + _SKEW:
@@ -500,9 +521,12 @@ class SunLicenseProtection:
         return self._integrity
 
     def validate_fields(self) -> Dict[str, str]:
-        """Fields to add to the next license check's JSON body: ``integrity`` and, when modified, ``integrityDetail``.
-        Works as ``**context`` for :meth:`SunLicense.validate` too."""
+        """Fields to add to the next license check's JSON body: ``productId`` when set (SunLicense then refuses a
+        license of another product), ``integrity`` and, when modified, ``integrityDetail``. Works as ``**context``
+        for :meth:`SunLicense.validate` too."""
         fields: Dict[str, str] = {}
+        if self.product_id:
+            fields["productId"] = self.product_id
         if self._integrity:
             fields["integrity"] = self._integrity
             if self._integrity_detail:
